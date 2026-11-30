@@ -1,6 +1,7 @@
 package dev.viasauerbraten.proxy;
 
 import dev.viasauerbraten.Config;
+import dev.viasauerbraten.bridge.movement.SauerSkins;
 import dev.viasauerbraten.map.LoadedMap;
 import dev.viasauerbraten.map.MapEntities;
 import dev.viasauerbraten.map.MapInstanceBuilder;
@@ -20,6 +21,7 @@ import net.minestom.server.entity.Player;
 import net.minestom.server.event.GlobalEventHandler;
 import net.minestom.server.event.player.AsyncPlayerConfigurationEvent;
 import net.minestom.server.event.player.PlayerDisconnectEvent;
+import net.minestom.server.event.player.PlayerSkinInitEvent;
 import net.minestom.server.event.player.PlayerSpawnEvent;
 import net.minestom.server.event.server.ServerListPingEvent;
 import net.minestom.server.instance.Instance;
@@ -68,6 +70,12 @@ public final class ProxyServer {
         ServerListHandler list = new ServerListHandler(config);
         events.addListener(ServerListPingEvent.class, list::onPing);
         events.addListener(AsyncPlayerConfigurationEvent.class, this::onConfigure);
+        events.addListener(PlayerSkinInitEvent.class, e -> {
+            if (SauerSkins.available()) {
+                var skin = SauerSkins.local(playerModel(config));
+                if (skin != null) e.setSkin(skin);
+            }
+        });
         events.addListener(PlayerSpawnEvent.class, this::onSpawn);
         events.addListener(PlayerDisconnectEvent.class, e -> close(e.getPlayer().getUuid(), null));
 
@@ -185,8 +193,7 @@ public final class ProxyServer {
 
         String name = sauerName(config.namePrefix(), player.getUsername());
         try {
-            int model = 0;
-            try { model = Integer.parseInt(config.playerModel().trim()); } catch (NumberFormatException ignored) {}
+            int model = playerModel(config);
             sauer.connect(config.backendHost(), config.backendPort(), name, config.defaultTeam(), model);
             String mapName = live.firstMap.get(15, TimeUnit.SECONDS);
             MapInstanceBuilder.Built built = instance(mapName);
@@ -211,6 +218,10 @@ public final class ProxyServer {
         for (Session.Bridge b : live.bridges) {
             try { b.onMapLoaded(live.session); } catch (Exception e) { LOG.error("onMapLoaded failed", e); }
         }
+    }
+
+    private static int playerModel(Config cfg) {
+        try { return Integer.parseInt(cfg.playerModel().trim()); } catch (NumberFormatException e) { return 0; }
     }
 
     private void onMapChange(Live live, String mapName) {

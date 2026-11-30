@@ -1,0 +1,83 @@
+{
+  "format": "minecraft-player-skin",
+  "size": [64, 64],
+  "model": "wide",
+  "default": "mrfixit",
+  "source": "Cube 2: Sauerbraten (2020 edition) playermodels",
+  "teamTints": {
+    "gray": null,
+    "red": [1.0, 0.28, 0.26],
+    "blue": [0.3, 0.48, 1.0],
+    "green": [0.3, 0.9, 0.38]
+  },
+  "models": [
+    {
+      "id": "mrfixit",
+      "name": "Mr. Fixit",
+      "playermodel": 0,
+      "default": true,
+      "files": {
+        "color": "mrfixit_color.png",
+        "gray": "mrfixit_gray.png",
+        "red": "mrfixit_red.png",
+        "blue": "mrfixit_blue.png",
+        "green": "mrfixit_green.png"
+      }
+    },
+    {
+      "id": "snoutx10k",
+      "name": "Snout x10k",
+      "playermodel": 1,
+      "files": {
+        "color": "snoutx10k_color.png",
+        "gray": "snoutx10k_gray.png",
+        "red": "snoutx10k_red.png",
+        "blue": "snoutx10k_blue.png",
+        "green": "snoutx10k_green.png"
+      }
+    },
+    {
+      "id": "ogro2",
+      "name": "Ogro 2",
+      "playermodel": 2,
+      "files": {
+        "color": "ogro2_color.png",
+        "gray": "ogro2_gray.png",
+        "red": "ogro2_red.png",
+        "blue": "ogro2_blue.png",
+        "green": "ogro2_green.png"
+      }
+    },
+    {
+      "id": "inky",
+      "name": "Inky",
+      "playermodel": 3,
+      "files": {
+        "color": "inky_color.png",
+        "gray": "inky_gray.png",
+        "red": "inky_red.png",
+        "blue": "inky_blue.png",
+        "green": "inky_green.png"
+      }
+    },
+    {
+      "id": "captaincannon",
+      "name": "Captain Cannon",
+      "playermodel": 4,
+      "files": {
+        "color": "captaincannon_color.png",
+        "gray": "captaincannon_gray.png",
+        "red": "captaincannon_red.png",
+        "blue": "captaincannon_blue.png",
+        "green": "captaincannon_green.png"
+      }
+    }
+  ],
+  "defaultFiles": {
+    "color": "default_color.png",
+    "gray": "default_gray.png",
+    "red": "default_red.png",
+    "blue": "default_blue.png",
+    "green": "default_green.png"
+  }
+}
