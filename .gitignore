@@ -4,3 +4,5 @@ build/
 *.iml
 run/
 export/
+__pycache__/
+*.pyc

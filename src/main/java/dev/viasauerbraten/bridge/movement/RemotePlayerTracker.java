@@ -270,6 +270,7 @@ public final class RemotePlayerTracker implements RemotePlayers {
         @Override public int clientNum() { return cn; }
         @Override public String name() { var c = rc(); return c == null ? "" : c.name(); }
         @Override public String team() { var c = rc(); return c == null ? "" : c.team(); }
+        int playerModel() { var c = rc(); return c == null ? 0 : c.playerModel(); }
         @Override public int state() { var c = rc(); return c == null ? Game.CS_SPECTATOR : c.state(); }
         @Override public int lifeSequence() { var c = rc(); return c == null ? 0 : c.lifeSequence(); }
 
@@ -311,7 +312,7 @@ public final class RemotePlayerTracker implements RemotePlayers {
                 shownName = n;
                 shownColor = c;
                 entity.setCustomName(Component.text(n, c));
-                applyLook(entity, n, c);
+                if (!SauerSkins.available()) applyLook(entity, n, c);
             }
         }
 
@@ -319,9 +320,17 @@ public final class RemotePlayerTracker implements RemotePlayers {
             LivingEntity e = new LivingEntity(EntityType.MANNEQUIN);
             MannequinMeta meta = (MannequinMeta) e.getEntityMeta();
             String n = name();
-            String skin = SKINS[Math.floorMod(n.hashCode(), SKINS.length)];
-            meta.setProfile(new ResolvableProfile(ResolvableProfile.Partial.EMPTY,
-                    new PlayerSkin.Patch(Key.key("minecraft", "entity/player/wide/" + skin))));
+            PlayerSkin skin = SauerSkins.available()
+                    ? SauerSkins.skin(playerModel(), SauerSkins.tint(team(), session.sauer().team(),
+                            Game.mTeamMode(session.sauer().gameMode()), n))
+                    : null;
+            if (skin != null) {
+                meta.setProfile(new ResolvableProfile(skin));
+            } else {
+                String fallback = SKINS[Math.floorMod(n.hashCode(), SKINS.length)];
+                meta.setProfile(new ResolvableProfile(ResolvableProfile.Partial.EMPTY,
+                        new PlayerSkin.Patch(Key.key("minecraft", "entity/player/wide/" + fallback))));
+            }
             meta.setImmovable(true);
             try { meta.setDescription(null); } catch (RuntimeException ex) { meta.setDescription(Component.empty()); }
             e.getAttribute(net.minestom.server.entity.attribute.Attribute.SCALE).setBaseValue(PhysicsProfile.PLAYER_SCALE);
