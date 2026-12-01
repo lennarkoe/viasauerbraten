@@ -1,10 +1,7 @@
 package dev.viasauerbraten.bridge.movement;
 
 import dev.viasauerbraten.Coords;
-import dev.viasauerbraten.bridge.LocalPlayer;
 import dev.viasauerbraten.bridge.RemotePlayers;
-import dev.viasauerbraten.bridge.game.SauerRay;
-import dev.viasauerbraten.bridge.game.V3;
 import dev.viasauerbraten.map.LoadedMap;
 import dev.viasauerbraten.map.MapEntities;
 import dev.viasauerbraten.proxy.Session;
@@ -26,6 +23,8 @@ import net.minestom.server.color.Color;
 import net.minestom.server.component.DataComponents;
 import net.minestom.server.item.Material;
 import net.minestom.server.entity.metadata.avatar.MannequinMeta;
+import net.minestom.server.entity.metadata.display.AbstractDisplayMeta;
+import net.minestom.server.entity.metadata.display.TextDisplayMeta;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.item.ItemStack;
 import net.minestom.server.network.player.ResolvableProfile;
@@ -60,6 +59,14 @@ public final class RemotePlayerTracker implements RemotePlayers {
 
     /** Mojang default skins (assets minecraft:textures/entity/player/wide/*.png). */
     private static final String[] SKINS = {"steve", "alex", "ari", "efe", "kai", "makena", "noor", "sunny", "zuri"};
+
+    /** Height of the floating name display above the remote player's feet (MC blocks). */
+    private static final double NAME_HEIGHT = 3.0;
+    /**
+     * The display rides the mannequin, so the client positions it at the passenger anchor (entity height
+     * 1.8 × scale). Only the difference to the desired name height is added as display translation.
+     */
+    private static final double NAME_TRANSLATION = NAME_HEIGHT - 1.8 * PhysicsProfile.PLAYER_SCALE;
 
     /** Positions older than this are not extrapolated further. */
     private static final double MAX_EXTRAPOLATE_S = 0.1;
@@ -184,9 +191,6 @@ public final class RemotePlayerTracker implements RemotePlayers {
         // pick up clients we have no events for yet (initClient/initAi/resume are tracked by SauerClient)
         for (SauerClient.RemoteClient rc : sauer.clients()) remotes.computeIfAbsent(rc.clientNum(), RemoteImpl::new);
         long now = System.nanoTime();
-        LoadedMap map = session.map();
-        SauerRay.World world = map == null ? null : SauerRay.of(map.sauer());
-        double[] viewerEye = viewerEye(viewer);
         for (RemoteImpl r : new ArrayList<>(remotes.values())) {
             SauerClient.RemoteClient rc = sauer.client(r.cn);
             if (r.gone || rc == null) {
@@ -210,27 +214,7 @@ public final class RemotePlayerTracker implements RemotePlayers {
                 r.refreshName();
                 r.entity.teleport(target);
             }
-            r.refreshNameVisibility(viewerEye, world, now);
         }
-    }
-
-    /** Eye position of the local player in sauer units (the camera the nametags are judged from). */
-    private double[] viewerEye(Player viewer) {
-        LocalPlayer lp = session.get(LocalPlayer.class);
-        if (lp != null) {
-            double[] e = lp.eye();
-            if (e != null) return e;
-        }
-        return Coords.mcFeetToEye(viewer.getPosition());
-    }
-
-    /** True when the world does not block the line between the two eye positions (sauer units). */
-    static boolean eyeVisible(SauerRay.World world, double[] viewerEye, double[] targetEye) {
-        if (world == null || viewerEye == null || targetEye == null) return true;
-        V3 from = V3.of(viewerEye), delta = V3.of(targetEye).sub(from);
-        double dist = delta.len();
-        if (dist <= 1) return true; // touching: no room for a wall in between
-        return world.raycube(from, delta.mul(1 / dist), dist) >= dist - 0.25;
     }
 
     void close() {
@@ -268,6 +252,29 @@ public final class RemotePlayerTracker implements RemotePlayers {
         return ItemStack.builder(m).set(DataComponents.DYED_COLOR, c).build();
     }
 
+    /**
+     * Floating name above a remote player. A text display is a normal world entity, so the client clips it
+     * against terrain (unlike a nametag). The vertical billboard makes it turn with the viewer like a nametag.
+     */
+    private static Entity createNameDisplay(Component text) {
+        Entity display = new Entity(EntityType.TEXT_DISPLAY);
+        TextDisplayMeta meta = (TextDisplayMeta) display.getEntityMeta();
+        meta.setText(text);
+        meta.setAlignment(TextDisplayMeta.Alignment.CENTER);
+        meta.setBillboardRenderConstraints(AbstractDisplayMeta.BillboardConstraints.VERTICAL);
+        meta.setSeeThrough(false);
+        meta.setShadow(true);
+        meta.setUseDefaultBackground(false);
+        meta.setBackgroundColor(0);
+        meta.setTranslation(new Vec(0, NAME_TRANSLATION, 0));
+        meta.setLineWidth(200);
+        meta.setViewRange(4f);
+        display.setNoGravity(true);
+        display.setHasPhysics(false);
+        display.setAutoViewable(false);
+        return display;
+    }
+
     // ================================================================== one remote
 
     final class RemoteImpl implements Remote {
@@ -279,9 +286,10 @@ public final class RemotePlayerTracker implements RemotePlayers {
         final Map<EquipmentSlot, ItemStack> equipment = new ConcurrentHashMap<>();
         // Minestom thread only
         LivingEntity entity;
+        /** World-space text display above the remote; unlike a nametag it is occluded by terrain. */
+        Entity nameDisplay;
         String shownName;
         NamedTextColor shownColor;
-        boolean shownNameVisible = true;
 
         RemoteImpl(int cn) { this.cn = cn; }
 
@@ -338,22 +346,11 @@ public final class RemotePlayerTracker implements RemotePlayers {
             if (!n.equals(shownName) || c != shownColor) {
                 shownName = n;
                 shownColor = c;
-                entity.setCustomName(Component.text(n, c));
+                if (nameDisplay != null) {
+                    TextDisplayMeta meta = (TextDisplayMeta) nameDisplay.getEntityMeta();
+                    meta.setText(Component.text(n, c));
+                }
                 if (!SauerSkins.available()) applyLook(entity, n, c);
-            }
-        }
-
-        /**
-         * Minecraft renders nametags through terrain, so a visible tag would reveal players behind walls.
-         * Hide it while solid geometry blocks the view from the local player's eye to the remote's eye.
-         */
-        void refreshNameVisibility(double[] viewerEye, SauerRay.World world, long now) {
-            LivingEntity e = entity;
-            if (e == null) return;
-            boolean visible = eyeVisible(world, viewerEye, predictedEye(now));
-            if (shownNameVisible != visible) {
-                shownNameVisible = visible;
-                e.setCustomNameVisible(visible);
             }
         }
 
@@ -377,16 +374,24 @@ public final class RemotePlayerTracker implements RemotePlayers {
             e.getAttribute(net.minestom.server.entity.attribute.Attribute.SCALE).setBaseValue(PhysicsProfile.PLAYER_SCALE);
             e.setNoGravity(true);
             e.setHasPhysics(false);
-            e.setCustomNameVisible(true);
-            shownNameVisible = true;
+            e.setCustomNameVisible(false);
             e.setAutoViewable(false);
             entity = e;
+            // Text displays are depth-tested by the client, so the name disappears behind walls on its own.
+            Entity display = createNameDisplay(Component.text(n, colorFor(team())));
+            nameDisplay = display;
             shownName = null;
             refreshName();
             for (var en : equipment.entrySet()) e.setEquipment(en.getKey(), en.getValue());
             e.setInstance(inst, at).thenRun(() -> {
                 if (e.isRemoved()) return;
                 e.addViewer(viewer);
+                display.setInstance(inst, new Pos(at.x(), at.y() + NAME_HEIGHT, at.z())).thenRun(() -> {
+                    if (display.isRemoved()) return;
+                    display.addViewer(viewer);
+                    // Ride the mannequin: the client moves the display with the vehicle, no position lag.
+                    e.addPassenger(display);
+                });
                 for (BiConsumer<Remote, LivingEntity> l : createdListeners) {
                     try { l.accept(this, e); } catch (RuntimeException ex) { LOG.error("entity listener failed", ex); }
                 }
@@ -394,6 +399,9 @@ public final class RemotePlayerTracker implements RemotePlayers {
         }
 
         void despawn(boolean animate) {
+            Entity d = nameDisplay;
+            nameDisplay = null;
+            if (d != null && !d.isRemoved()) d.remove();
             LivingEntity e = entity;
             if (e == null) return;
             entity = null;
