@@ -1,7 +1,10 @@
 package dev.viasauerbraten.bridge.movement;
 
 import dev.viasauerbraten.Coords;
+import dev.viasauerbraten.bridge.LocalPlayer;
 import dev.viasauerbraten.bridge.RemotePlayers;
+import dev.viasauerbraten.bridge.game.SauerRay;
+import dev.viasauerbraten.bridge.game.V3;
 import dev.viasauerbraten.map.LoadedMap;
 import dev.viasauerbraten.map.MapEntities;
 import dev.viasauerbraten.proxy.Session;
@@ -181,6 +184,9 @@ public final class RemotePlayerTracker implements RemotePlayers {
         // pick up clients we have no events for yet (initClient/initAi/resume are tracked by SauerClient)
         for (SauerClient.RemoteClient rc : sauer.clients()) remotes.computeIfAbsent(rc.clientNum(), RemoteImpl::new);
         long now = System.nanoTime();
+        LoadedMap map = session.map();
+        SauerRay.World world = map == null ? null : SauerRay.of(map.sauer());
+        double[] viewerEye = viewerEye(viewer);
         for (RemoteImpl r : new ArrayList<>(remotes.values())) {
             SauerClient.RemoteClient rc = sauer.client(r.cn);
             if (r.gone || rc == null) {
@@ -204,7 +210,27 @@ public final class RemotePlayerTracker implements RemotePlayers {
                 r.refreshName();
                 r.entity.teleport(target);
             }
+            r.refreshNameVisibility(viewerEye, world, now);
         }
+    }
+
+    /** Eye position of the local player in sauer units (the camera the nametags are judged from). */
+    private double[] viewerEye(Player viewer) {
+        LocalPlayer lp = session.get(LocalPlayer.class);
+        if (lp != null) {
+            double[] e = lp.eye();
+            if (e != null) return e;
+        }
+        return Coords.mcFeetToEye(viewer.getPosition());
+    }
+
+    /** True when the world does not block the line between the two eye positions (sauer units). */
+    static boolean eyeVisible(SauerRay.World world, double[] viewerEye, double[] targetEye) {
+        if (world == null || viewerEye == null || targetEye == null) return true;
+        V3 from = V3.of(viewerEye), delta = V3.of(targetEye).sub(from);
+        double dist = delta.len();
+        if (dist <= 1) return true; // touching: no room for a wall in between
+        return world.raycube(from, delta.mul(1 / dist), dist) >= dist - 0.25;
     }
 
     void close() {
@@ -255,6 +281,7 @@ public final class RemotePlayerTracker implements RemotePlayers {
         LivingEntity entity;
         String shownName;
         NamedTextColor shownColor;
+        boolean shownNameVisible = true;
 
         RemoteImpl(int cn) { this.cn = cn; }
 
@@ -316,6 +343,20 @@ public final class RemotePlayerTracker implements RemotePlayers {
             }
         }
 
+        /**
+         * Minecraft renders nametags through terrain, so a visible tag would reveal players behind walls.
+         * Hide it while solid geometry blocks the view from the local player's eye to the remote's eye.
+         */
+        void refreshNameVisibility(double[] viewerEye, SauerRay.World world, long now) {
+            LivingEntity e = entity;
+            if (e == null) return;
+            boolean visible = eyeVisible(world, viewerEye, predictedEye(now));
+            if (shownNameVisible != visible) {
+                shownNameVisible = visible;
+                e.setCustomNameVisible(visible);
+            }
+        }
+
         void spawn(Instance inst, Player viewer, Pos at) {
             LivingEntity e = new LivingEntity(EntityType.MANNEQUIN);
             MannequinMeta meta = (MannequinMeta) e.getEntityMeta();
@@ -337,6 +378,7 @@ public final class RemotePlayerTracker implements RemotePlayers {
             e.setNoGravity(true);
             e.setHasPhysics(false);
             e.setCustomNameVisible(true);
+            shownNameVisible = true;
             e.setAutoViewable(false);
             entity = e;
             shownName = null;
